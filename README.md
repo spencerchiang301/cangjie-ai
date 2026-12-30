@@ -1,8 +1,8 @@
 # 倉頡 AI (`cangjie-ai`)
 
-一款專為 macOS 打造的**本地智慧倉頡五代輸入法**（Rust 核心引擎 ＋ Swift InputMethodKit 原生前端）。
+一款專為 macOS 打造的**本地智慧倉頡三代／五代雙兼容輸入法**（Rust 核心引擎 ＋ Swift InputMethodKit 原生前端）。
 
-**免連網、零延遲、越打越順手**——開箱即有繁中常用詞聯想，還會自動學習你的重碼選字習慣與個人常用詞組；並預留選用的本地 Ollama AI 補全介面。
+**免連網、零延遲、越打越順手**——開箱即相容 macOS／Windows 內建倉頡三代與倉頡五代拆碼，自帶繁中常用詞聯想，還會自動學習你的重碼選字習慣與個人常用詞組；並預留選用的本地 Ollama AI 補全介面。
 
 ---
 
@@ -10,7 +10,7 @@
 
 | 能力 | macOS 內建倉頡 | 倉頡 AI (`cangjie-ai`) |
 | :--- | :---: | :---: |
-| 完整倉頡五代碼表（64,999 筆） | ✓ | ✓（常用字置頂、擴展區生僻字自動沉底） |
+| 倉頡三代＋五代雙兼容（完整 20,992 漢字、無亂碼豆腐塊） | 僅三代 | ✓（三代／五代皆可打，自動過濾缺字方框） |
 | 個人同碼重碼記憶（常選字自動排第 1） | 有限 | ✓ 即時學習（`code_choices`） |
 | 前後字語境排序（依前字自動推最合理重碼） | — | ✓ 即時 Bigram 語境加權 |
 | 2～6 字個人詞組自動學習（公司名／人名／口頭禪） | — | ✓ 打過 1～2 次就記住，下次按 `Tab` 補完 |
@@ -173,5 +173,5 @@ bash uninstall-macos.sh --purge
 
 ## 致謝與授權
 
-- 本專案程式碼以 [MIT License](LICENSE) 釋出，歡迎自由使用、修改與分享。
-- 倉頡五代碼表（`data/cangjie5.txt`）取自 [rime/rime-cangjie](https://github.com/rime/rime-cangjie)（原始碼表檔案沿用其 GPL 授權）。
+- 本專案程式碼與碼表全面以 [MIT License](LICENSE) 釋出，歡迎自由使用、修改與分享。
+- 倉頡三代＋五代碼表（`data/cangjie5.txt`）整理自 [cangjie-system/rime-cangjie-integrated](https://github.com/cangjie-system/rime-cangjie-integrated)（MIT License，原著朱邦復、RIME 倉頡輸入法集成）。

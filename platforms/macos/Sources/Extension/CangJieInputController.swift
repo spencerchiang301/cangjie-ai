@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import InputMethodKit
 
 @objc(CangJieInputController)
@@ -33,6 +34,20 @@ class CangJieInputController: IMKInputController {
         string: "\u{200B}",
         attributes: [.underlineStyle: 0]
     )
+
+    private static let uiFont: CTFont = NSFont.systemFont(ofSize: 16) as CTFont
+
+    /// Returns false if any character in `text` falls back to macOS's `LastResort` tofu ([?]) font.
+    private static func isRenderable(_ text: String) -> Bool {
+        for ch in text {
+            let s = String(ch) as CFString
+            let fallback = CTFontCreateForString(uiFont, s, CFRange(location: 0, length: CFStringGetLength(s)))
+            if (CTFontCopyPostScriptName(fallback) as String) == "LastResort" {
+                return false
+            }
+        }
+        return true
+    }
 
     // Current Cangjie code being composed, e.g. "ab"
     private var buffer = ""
@@ -344,11 +359,13 @@ class CangJieInputController: IMKInputController {
             await MainActor.run { [weak self] in
                 guard let self, self.queryGeneration == gen, self.buffer == snap else { return }
                 self.cachedBuffer = snap
-                if !res.exact.isEmpty {
-                    self.cachedCandidates = res.exact
+                let exact = res.exact.filter { Self.isRenderable($0) }
+                let prefix = res.prefix.filter { Self.isRenderable($0) }
+                if !exact.isEmpty {
+                    self.cachedCandidates = exact
                     self.isPrefixPreview = false
-                } else if !res.prefix.isEmpty {
-                    self.cachedCandidates = res.prefix
+                } else if !prefix.isEmpty {
+                    self.cachedCandidates = prefix
                     self.isPrefixPreview = true
                 } else {
                     self.cachedCandidates = []
@@ -373,11 +390,13 @@ class CangJieInputController: IMKInputController {
             let prevChar = recentContext.last.map(String.init)
             let res = daemon.querySmartSync(code: buffer, prevChar: prevChar, limit: 9)
             cachedBuffer = buffer
-            if !res.exact.isEmpty {
-                cachedCandidates = res.exact
+            let exact = res.exact.filter { Self.isRenderable($0) }
+            let prefix = res.prefix.filter { Self.isRenderable($0) }
+            if !exact.isEmpty {
+                cachedCandidates = exact
                 isPrefixPreview = false
-            } else if !res.prefix.isEmpty {
-                cachedCandidates = res.prefix
+            } else if !prefix.isEmpty {
+                cachedCandidates = prefix
                 isPrefixPreview = true
             } else {
                 cachedCandidates = []
