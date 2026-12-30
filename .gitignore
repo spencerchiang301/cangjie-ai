@@ -1,0 +1,10 @@
+/target/
+*.db
+*.db-wal
+*.db-shm
+platforms/macos/.build/
+platforms/macos/build/
+platforms/macos/CangJieIM.app/
+*.dSYM/
+xcuserdata/
+.DS_Store
