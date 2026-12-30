@@ -15,11 +15,13 @@
 		6E5978164C6A5D8D0048A759 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D00356BDFFF138CB34A2628A /* Carbon.framework */; };
 		9A475209280934D07F829851 /* InputMethodKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0943EE65299E5C676254F28B /* InputMethodKit.framework */; };
 		BDFD635ABA0EC27682C150E4 /* CangJieInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDCFF04F9D3399AF57F3BE65 /* CangJieInputController.swift */; };
+		DD72E72162AE34E2548FEBA9 /* DaemonSupervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50F0180616F0DF70B8F13219 /* DaemonSupervisor.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		0943EE65299E5C676254F28B /* InputMethodKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = InputMethodKit.framework; path = System/Library/Frameworks/InputMethodKit.framework; sourceTree = SDKROOT; };
 		469FA2211B4213C81EC7DA84 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		50F0180616F0DF70B8F13219 /* DaemonSupervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonSupervisor.swift; sourceTree = "<group>"; };
 		5B80C3E91055A920129CDACB /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		6A46F72E48E5E234AA87EFC9 /* icon.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = icon.tiff; sourceTree = "<group>"; };
 		C9458066E35A01F43EF5FF1E /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -47,6 +49,7 @@
 		2ED10E7FD7E75EE862BF13F6 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				50F0180616F0DF70B8F13219 /* DaemonSupervisor.swift */,
 				5B80C3E91055A920129CDACB /* main.swift */,
 			);
 			path = App;
@@ -139,8 +142,7 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					274326320663F179A2BE1C11 = {
-						DevelopmentTeam = 925FQ68JTX;
-						ProvisioningStyle = Automatic;
+						ProvisioningStyle = Manual;
 					};
 				};
 			};
@@ -183,6 +185,7 @@
 			files = (
 				BDFD635ABA0EC27682C150E4 /* CangJieInputController.swift in Sources */,
 				32ABA6594F36F748201FDB0F /* DaemonClient.swift in Sources */,
+				DD72E72162AE34E2548FEBA9 /* DaemonSupervisor.swift in Sources */,
 				1202D6917DB04CDBEE0581F1 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -206,9 +209,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = 925FQ68JTX;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Plists/App-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -226,9 +230,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = 925FQ68JTX;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Plists/App-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (

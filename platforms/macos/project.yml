@@ -8,7 +8,7 @@ options:
 
 targets:
 
-  # ── Standalone Input Method App (direct IMKServer) ────────────────────────
+  # ── Standalone Self-Contained Input Method App (direct IMKServer) ─────────
   CangJieIM:
     type: application
     platform: macOS
@@ -21,8 +21,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cangjie-ai.inputmethod.CangJieIM
-        DEVELOPMENT_TEAM: 925FQ68JTX
-        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: NO
         MACOSX_DEPLOYMENT_TARGET: "13.0"
         SWIFT_VERSION: "5.9"
         INFOPLIST_FILE: Plists/App-Info.plist

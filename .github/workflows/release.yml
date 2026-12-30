@@ -4,9 +4,10 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 jobs:
-  build-notarize-release:
+  build-release:
     runs-on: macos-latest
     permissions:
       contents: write
@@ -14,87 +15,156 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Rust
+      - name: Setup Rust (Universal macOS)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
 
-      - name: Build Rust daemon
-        run: cargo build --release --bin cangjie-daemon
-
-      - name: Import Developer ID certificate
-        env:
-          P12_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
-          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+      - name: Build Universal Rust daemon
         run: |
-          echo "$P12_BASE64" | base64 --decode > /tmp/cert.p12
-          security create-keychain -p "" ci.keychain
-          security default-keychain -s ci.keychain
-          security unlock-keychain -p "" ci.keychain
-          security import /tmp/cert.p12 -k ci.keychain -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "" ci.keychain
-          rm /tmp/cert.p12
+          cargo build --release --target aarch64-apple-darwin --bin cangjie-daemon
+          cargo build --release --target x86_64-apple-darwin --bin cangjie-daemon
+          mkdir -p target/universal
+          lipo -create \
+            target/aarch64-apple-darwin/release/cangjie-daemon \
+            target/x86_64-apple-darwin/release/cangjie-daemon \
+            -output target/universal/cangjie-daemon
+          chmod +x target/universal/cangjie-daemon
 
-      - name: Build & archive
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Build Universal CangJieIM.app
         run: |
           cd platforms/macos
           xcodebuild -project CangJieIM.xcodeproj \
             -scheme CangJieIM \
             -configuration Release \
-            -archivePath build/CangJieIM.xcarchive \
-            archive \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            build \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release" \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Developer ID Application"
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM=""
 
-      - name: Export app
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Embed daemon and dictionaries into app bundle
         run: |
-          cd platforms/macos
-          sed "s/\$(APPLE_TEAM_ID)/$APPLE_TEAM_ID/" ExportOptions.plist > /tmp/ExportOptions.plist
-          xcodebuild -exportArchive \
-            -archivePath build/CangJieIM.xcarchive \
-            -exportPath build/export \
-            -exportOptionsPlist /tmp/ExportOptions.plist
+          APP="platforms/macos/build/Release/CangJieIM.app"
+          RES="$APP/Contents/Resources"
+          mkdir -p "$RES"
+          cp target/universal/cangjie-daemon "$RES/cangjie-daemon"
+          chmod +x "$RES/cangjie-daemon"
+          cp data/cangjie5.txt "$RES/cangjie5.txt"
+          cp data/phrases_zh_hant.txt "$RES/phrases_zh_hant.txt"
 
-      - name: Notarize
+      - name: Sign & Notarize (Developer ID if configured, otherwise ad-hoc)
         env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          cd platforms/macos/build/export
-          ditto -c -k --keepParent CangJieIM.app CangJieIM.zip
-          xcrun notarytool submit CangJieIM.zip \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
-            --wait
-          xcrun stapler staple CangJieIM.app
+          APP="platforms/macos/build/Release/CangJieIM.app"
+          if [ -n "$P12_BASE64" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "→ Signing with Developer ID Application..."
+            echo "$P12_BASE64" | base64 --decode > /tmp/cert.p12
+            security create-keychain -p "" ci.keychain
+            security default-keychain -s ci.keychain
+            security unlock-keychain -p "" ci.keychain
+            security import /tmp/cert.p12 -k ci.keychain -P "$P12_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "" ci.keychain
+            rm /tmp/cert.p12
+
+            codesign --force --options runtime --timestamp \
+              --sign "Developer ID Application" \
+              "$APP/Contents/Resources/cangjie-daemon"
+            codesign --force --deep --options runtime --timestamp \
+              --sign "Developer ID Application" \
+              "$APP"
+
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ]; then
+              echo "→ Submitting for Apple notarization..."
+              ditto -c -k --keepParent "$APP" /tmp/CangJieIM.zip
+              xcrun notarytool submit /tmp/CangJieIM.zip \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+              xcrun stapler staple "$APP"
+              echo "NOTARIZED=true" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "→ No Developer ID secrets configured; using ad-hoc signature..."
+            codesign --force --sign - "$APP/Contents/Resources/cangjie-daemon"
+            codesign --force --deep --sign - "$APP"
+            echo "NOTARIZED=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Package DMG
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="${GITHUB_REF_NAME:-dev}"
+          STAGE="build-dmg"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cp -R "platforms/macos/build/Release/CangJieIM.app" "$STAGE/"
+
+          cat > "$STAGE/點我安裝.command" <<'INSTALL_CMD'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+          INSTALL_DIR="$HOME/Library/Input Methods"
+          BUNDLE_NAME="CangJieIM.app"
+
+          echo "正在安裝「倉頡 AI」至 $INSTALL_DIR..."
+          pkill -x CangJieIM 2>/dev/null || true
+          pkill -x cangjie-daemon 2>/dev/null || true
+          mkdir -p "$INSTALL_DIR"
+          rm -rf "$INSTALL_DIR/$BUNDLE_NAME"
+          cp -R "$SRC_DIR/$BUNDLE_NAME" "$INSTALL_DIR/"
+          xattr -cr "$INSTALL_DIR/$BUNDLE_NAME" 2>/dev/null || true
+
+          LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+          "$LSREG" -f -R -trusted "$INSTALL_DIR/$BUNDLE_NAME"
+          swift -e "import Carbon; let url = URL(fileURLWithPath: \"$INSTALL_DIR/$BUNDLE_NAME\") as CFURL; _ = TISRegisterInputSource(url)" 2>/dev/null || true
+          killall KeyboardSettings 2>/dev/null || true
+
+          echo ""
+          echo "✓ 安裝完成！"
+          echo "請前往：系統設定 → 鍵盤 → 文字輸入「編輯⋯」→ (+) → 繁體中文 → 倉頡 AI → 加入"
+          echo "（若沒立刻出現，請登出再登入即可）"
+          echo ""
+          read -r -p "按 Enter 關閉視窗..."
+          INSTALL_CMD
+          chmod +x "$STAGE/點我安裝.command"
+
           hdiutil create \
             -volname "倉頡 AI $TAG" \
-            -srcfolder "platforms/macos/build/export/CangJieIM.app" \
+            -srcfolder "$STAGE" \
             -ov -format UDZO \
-            "CangJieIM-$TAG.dmg"
-          xcrun stapler staple "CangJieIM-$TAG.dmg"
+            "CangJieIM-$TAG-universal.dmg"
 
-      - name: Create GitHub release
+          if [ "${NOTARIZED:-false}" = "true" ]; then
+            xcrun stapler staple "CangJieIM-$TAG-universal.dmg"
+          fi
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: "倉頡 AI ${{ github.ref_name }}"
-          files: CangJieIM-${{ github.ref_name }}.dmg
+          files: CangJieIM-${{ github.ref_name }}-universal.dmg
           body: |
-            ## 安裝方式
+            ## 安裝方式（支援 Apple Silicon 與 Intel Mac）
 
-            1. 下載 `CangJieIM-${{ github.ref_name }}.dmg`
-            2. 打開 DMG，把 `CangJieIM.app` 拖到 `~/Library/Input Methods/`
-            3. 登出再登入（或重開機）
-            4. 系統設定 → 鍵盤 → 輸入法 → (+) → 繁體中文 → 倉頡 AI → 加入
+            1. 下載並打開 `CangJieIM-${{ github.ref_name }}-universal.dmg`
+            2. 雙擊裡面的 **`點我安裝.command`**（或手動將 `CangJieIM.app` 複製到 `~/Library/Input Methods/`）
+            3. 前往 **系統設定 → 鍵盤 → 文字輸入「編輯⋯」→ 左下角「+」→ 繁體中文 → 倉頡 AI → 加入**
+               （若系統設定尚未顯示，登出再登入一次即可）
+
+            > 若為未公證版本、macOS 提示無法驗證開發者，可在終端機執行：
+            > ```bash
+            > xattr -cr ~/Library/Input\ Methods/CangJieIM.app
+            > ```
