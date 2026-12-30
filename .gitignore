@@ -8,3 +8,7 @@ platforms/macos/CangJieIM.app/
 *.dSYM/
 xcuserdata/
 .DS_Store
+platforms/windows/build/
+platforms/windows/dist/
+platforms/windows/dist-installer/
+*.exe

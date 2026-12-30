@@ -1,5 +1,7 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,8 +10,9 @@ use cangjie_core::{engine::Engine, table::CodeTable};
 use cangjie_llm::{Completer, OllamaCompleter};
 use cangjie_memory::{is_cjk, MemoryStore};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(unix)]
+use tokio::net::UnixListener;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -159,26 +162,99 @@ struct State {
 unsafe impl Send for State {}
 unsafe impl Sync for State {}
 
+fn load_config_env(path: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return map;
+    };
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if !key.is_empty() {
+                map.insert(key.to_string(), val.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn get_config(key: &str, file_cfg: &HashMap<String, String>) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| file_cfg.get(key).filter(|s| !s.is_empty()).cloned())
+}
+
+fn default_data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("cangjie-ai"))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn resolve_data_file(filename: &str) -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let candidates = [
+                exe_dir.join("data").join(filename),
+                exe_dir.join(filename),
+                exe_dir.join("..").join("data").join(filename),
+            ];
+            for cand in candidates {
+                if cand.is_file() {
+                    return cand;
+                }
+            }
+        }
+    }
+    PathBuf::from("data").join(filename)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let table_path = std::env::var("CANGJIE_TABLE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("data/cangjie5.txt"));
+    let file_cfg = default_data_dir()
+        .map(|d| load_config_env(&d.join("config.env")))
+        .unwrap_or_default();
 
-    let phrases_path = std::env::var("CANGJIE_PHRASES")
+    let table_path = get_config("CANGJIE_TABLE", &file_cfg)
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
+        .unwrap_or_else(|| resolve_data_file("cangjie5.txt"));
+
+    let phrases_path = get_config("CANGJIE_PHRASES", &file_cfg)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
             table_path
                 .parent()
                 .map(|p| p.join("phrases_zh_hant.txt"))
-                .unwrap_or_else(|| PathBuf::from("data/phrases_zh_hant.txt"))
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| resolve_data_file("phrases_zh_hant.txt"))
         });
 
-    let db_path = std::env::var("CANGJIE_DB")
-        .unwrap_or_else(|_| "data/memory.db".to_string());
+    let db_path = get_config("CANGJIE_DB", &file_cfg).unwrap_or_else(|| {
+        if let Some(dir) = default_data_dir() {
+            dir.join("memory.db").to_string_lossy().into_owned()
+        } else {
+            "data/memory.db".to_string()
+        }
+    });
+
+    if let Some(parent) = Path::new(&db_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
 
     let table = CodeTable::load_file(&table_path)?;
-    eprintln!("載入碼表：{} 個條目", table.len());
+    eprintln!("載入碼表：{} 個條目（{}）", table.len(), table_path.display());
 
     let starter = StarterPhrases::load_file(&phrases_path);
     eprintln!(
@@ -191,12 +267,13 @@ async fn main() -> Result<()> {
     eprintln!("記憶資料庫：{db_path}");
 
     // LLM completer is optional — only enabled when CANGJIE_OLLAMA_URL is set.
-    let completer: Option<Box<dyn Completer>> = std::env::var("CANGJIE_OLLAMA_URL").ok().map(|url| {
-        let model = std::env::var("CANGJIE_OLLAMA_MODEL")
-            .unwrap_or_else(|_| "qwen2.5:3b".to_string());
-        eprintln!("Ollama 補全：{url}  model={model}");
-        Box::new(OllamaCompleter::new(url, model)) as Box<dyn Completer>
-    });
+    let completer: Option<Box<dyn Completer>> =
+        get_config("CANGJIE_OLLAMA_URL", &file_cfg).map(|url| {
+            let model = get_config("CANGJIE_OLLAMA_MODEL", &file_cfg)
+                .unwrap_or_else(|| "qwen2.5:3b".to_string());
+            eprintln!("Ollama 補全：{url}  model={model}");
+            Box::new(OllamaCompleter::new(url, model)) as Box<dyn Completer>
+        });
 
     if completer.is_none() {
         eprintln!("（純本地模式：詞頻學習＋詞組記憶＋繁中常用詞聯想已啟用）");
@@ -209,22 +286,193 @@ async fn main() -> Result<()> {
         completer,
     });
 
-    let socket_path = std::env::var("CANGJIE_SOCKET")
-        .unwrap_or_else(|_| "/tmp/cangjie-ai.sock".to_string());
+    #[cfg(unix)]
+    {
+        let socket_path = get_config("CANGJIE_SOCKET", &file_cfg)
+            .unwrap_or_else(|| "/tmp/cangjie-ai.sock".to_string());
 
-    let _ = std::fs::remove_file(&socket_path);
-    let listener = UnixListener::bind(&socket_path)?;
-    eprintln!("cangjie-daemon 監聽中：{socket_path}");
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path)?;
+        eprintln!("cangjie-daemon 監聽中：{socket_path}");
 
-    loop {
-        let (stream, _) = listener.accept().await?;
-        let state = state.clone();
-        tokio::spawn(handle_connection(stream, state));
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let state = state.clone();
+            tokio::spawn(handle_connection(stream, state));
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let pipe_name = get_config("CANGJIE_PIPE", &file_cfg)
+            .or_else(|| {
+                get_config("CANGJIE_SOCKET", &file_cfg)
+                    .filter(|s| s.starts_with(r"\\.\pipe\"))
+            })
+            .unwrap_or_else(|| r"\\.\pipe\cangjie-ai".to_string());
+
+        win_pipe::serve(&pipe_name, state).await
     }
 }
 
-async fn handle_connection(stream: UnixStream, state: Arc<State>) {
-    let (reader, mut writer) = stream.into_split();
+#[cfg(windows)]
+mod win_pipe {
+    use super::{handle_connection, State};
+    use anyhow::Result;
+    use std::ffi::c_void;
+    use std::io;
+    use std::ptr;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+    const SDDL_REVISION_1: u32 = 1;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_PIPE_BUSY: i32 = 231;
+
+    // Grants:
+    // - SY (Local System), BA (Administrators), AU (Authenticated Users): Full Control (GA)
+    // - AC (ALL APPLICATION PACKAGES, S-1-15-2-1): Generic Read/Write (GRGW)
+    // - S-1-15-2-2 (ALL RESTRICTED APPLICATION PACKAGES): Generic Read/Write (GRGW)
+    // - Low Mandatory Integrity Label (LW) so Low-IL / AppContainer TSF clients can write.
+    const SDDL_APPCONTAINER: &str =
+        "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)(A;;GRGW;;;AC)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)";
+    const SDDL_APPCONTAINER_FALLBACK: &str =
+        "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)(A;;GRGW;;;AC)S:(ML;;NW;;;LW)";
+
+    #[repr(C)]
+    #[allow(non_camel_case_types)]
+    struct SECURITY_ATTRIBUTES {
+        n_length: u32,
+        lp_security_descriptor: *mut c_void,
+        b_inherit_handle: i32,
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string_security_descriptor: *const u16,
+            string_sd_revision: u32,
+            security_descriptor: *mut *mut c_void,
+            security_descriptor_size: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
+    }
+
+    struct SecurityDescriptorGuard(*mut c_void);
+
+    impl Drop for SecurityDescriptorGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    LocalFree(self.0);
+                }
+            }
+        }
+    }
+
+    fn parse_sddl(sddl: &str) -> io::Result<SecurityDescriptorGuard> {
+        let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sd: *mut c_void = ptr::null_mut();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(SecurityDescriptorGuard(sd))
+        }
+    }
+
+    fn create_pipe_instance(pipe_name: &str, first: bool) -> io::Result<NamedPipeServer> {
+        let sd_guard = parse_sddl(SDDL_APPCONTAINER)
+            .or_else(|_| parse_sddl(SDDL_APPCONTAINER_FALLBACK))?;
+
+        let mut sa = SECURITY_ATTRIBUTES {
+            n_length: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lp_security_descriptor: sd_guard.0,
+            b_inherit_handle: 0,
+        };
+
+        let mut opts = ServerOptions::new();
+        opts.first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .in_buffer_size(65_536)
+            .out_buffer_size(65_536);
+
+        unsafe {
+            opts.create_with_security_attributes_raw(
+                pipe_name,
+                &mut sa as *mut SECURITY_ATTRIBUTES as *mut c_void,
+            )
+        }
+    }
+
+    pub async fn serve(pipe_name: &str, state: Arc<State>) -> Result<()> {
+        let mut server = match create_pipe_instance(pipe_name, true) {
+            Ok(s) => s,
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(ERROR_ACCESS_DENIED) | Some(ERROR_PIPE_BUSY)
+                ) =>
+            {
+                eprintln!("另一個 cangjie-daemon 已在監聽 {pipe_name}，結束重複實例");
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        eprintln!("cangjie-daemon Named Pipe 監聽中：{pipe_name}（已啟用 AppContainer ACL）");
+
+        loop {
+            match server.connect().await {
+                Ok(()) => {
+                    let connected = server;
+                    // Create the next pipe instance immediately before spawning the handler.
+                    server = loop {
+                        match create_pipe_instance(pipe_name, false) {
+                            Ok(next) => break next,
+                            Err(e) => {
+                                eprintln!("建立下一個 Named Pipe 實例失敗：{e}");
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                            }
+                        }
+                    };
+                    let state = state.clone();
+                    tokio::spawn(handle_connection(connected, state));
+                }
+                Err(e) => {
+                    eprintln!("Named Pipe 連線錯誤：{e}");
+                    server = loop {
+                        match create_pipe_instance(pipe_name, false) {
+                            Ok(next) => break next,
+                            Err(err) => {
+                                eprintln!("重建 Named Pipe 失敗：{err}");
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                            }
+                        }
+                    };
+                }
+            }
+        }
+    }
+}
+
+async fn handle_connection<S>(stream: S, state: Arc<State>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (reader, mut writer) = tokio::io::split(stream);
     let mut lines = BufReader::new(reader).lines();
 
     while let Ok(Some(line)) = lines.next_line().await {
@@ -234,6 +482,7 @@ async fn handle_connection(stream: UnixStream, state: Arc<State>) {
         if writer.write_all(json.as_bytes()).await.is_err() {
             break;
         }
+        let _ = writer.flush().await;
     }
 }
 

@@ -1,6 +1,6 @@
 # 倉頡 AI (`cangjie-ai`)
 
-一款專為 macOS 打造的**本地智慧倉頡三代／五代雙兼容輸入法**（Rust 核心引擎 ＋ Swift InputMethodKit 原生前端）。
+一款專為 **macOS 與 Windows 10/11** 打造的**本地智慧倉頡三代／五代雙兼容輸入法**（共用 Rust 核心引擎與碼表詞庫 ＋ macOS Swift `InputMethodKit`／Windows C++ `TSF` 原生前端）。
 
 **免連網、零延遲、越打越順手**——開箱即相容 macOS／Windows 內建倉頡三代與倉頡五代拆碼，自帶繁中常用詞聯想，還會自動學習你的重碼選字習慣與個人常用詞組；並預留選用的本地 Ollama AI 補全介面。
 
@@ -57,6 +57,38 @@ bash install-macos.sh
 
 腳本會自動編譯 Rust 引擎與 macOS App、內嵌所有詞庫並完成本機簽名與登錄。  
 安裝完成後會產生**完全獨立的 `~/Library/Input Methods/CangJieIM.app`**，你可以直接刪掉下載的原始碼資料夾，完全不影響日常使用。
+
+---
+
+## 安裝方式（Windows 10 / 11，支援 64 位元與 32 位元應用程式）
+
+### 方法一：直接下載安裝檔（推薦，免裝任何開發工具）
+
+1. 前往本專案的 [**Releases 頁面**](https://github.com/spencerchiang301/cangjie-ai/releases) 下載最新版的 **`CangJieAI-Setup.exe`**。
+2. 執行安裝程式並依指示完成安裝（會自動登錄 x64／x86 原生 TSF 輸入法、設定 AppContainer 權限並啟動本地引擎 `cangjie-daemon.exe`）。
+3. 按 **`Win + Space`** 切換至 **倉頡 AI** 即可開始輸入（點擊工作列 **`倉`／`英`** 圖示或單按 **`Shift`** 可切換中／英文模式）。
+
+### 方法二：從原始碼一鍵編譯安裝
+
+需先安裝免費的 [Rust (MSVC)](https://rustup.rs)、[CMake](https://cmake.org/) 與 Visual Studio Build Tools（C++ 桌面開發），接著在 PowerShell 執行：
+
+```powershell
+git clone https://github.com/spencerchiang301/cangjie-ai.git
+cd cangjie-ai
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+```
+
+移除（預設保留個人記憶庫 `%LOCALAPPDATA%\cangjie-ai\memory.db`）：
+
+```powershell
+# 移除輸入法（保留個人記憶庫）
+powershell -ExecutionPolicy Bypass -File .\uninstall-windows.ps1
+
+# 連同個人記憶庫一併刪除
+powershell -ExecutionPolicy Bypass -File .\uninstall-windows.ps1 -Purge
+```
+
+（若要自行打包 `CangJieAI-Setup.exe`，安裝 Inno Setup 6 後執行 `iscc platforms\windows\installer\CangJieAI.iss` 即可。）
 
 ---
 
@@ -141,8 +173,10 @@ A：請先完全關閉「系統設定」（`Cmd + Q`）重開再看一次；若�
 
 **Q：我的個人學習紀錄存在哪裡？換電腦可以備份嗎？**  
 A：所有個人詞頻、重碼習慣與詞組記憶都存在單一 SQLite 檔案：  
-`~/Library/Application Support/cangjie-ai/memory.db`  
-直接複製這個檔案到新 Mac 的同一個路徑即可無痛轉移。全程 100% 儲存在本機，不會上傳任何資料。
+- **macOS**：`~/Library/Application Support/cangjie-ai/memory.db`  
+- **Windows**：`%LOCALAPPDATA%\cangjie-ai\memory.db`  
+
+直接複製這個檔案到新電腦（甚至 macOS ↔ Windows 跨平台互通！）即可無痛轉移。全程 100% 儲存在本機，不會上傳任何資料。
 
 **Q：怎麼更新到新版？**  
 A：下載新版 DMG 重跑 `點我安裝.command`，或在原始碼目錄執行 `git pull && bash install-macos.sh` 即可原地升級，**個人記憶庫 `memory.db` 會完整保留**。
@@ -164,9 +198,10 @@ bash uninstall-macos.sh --purge
 
 - `crates/core`：倉頡五代碼表解析與查詢引擎（Rust）
 - `crates/memory`：SQLite 個人詞頻（`code_choices`、`char_freq`）、語境（`bigrams`）與 2～6 字詞組學習（`phrases`）
-- `crates/daemon`：本機 Unix Socket 伺服端（支援 `query_smart`、`predict`、`record_commit` 與選用 Ollama fallback）
+- `crates/daemon`：本機 IPC 伺服端（macOS 使用 Unix Socket；Windows 使用支援 AppContainer ACL 的 Named Pipe `\\.\pipe\cangjie-ai`）
 - `crates/llm`：選用的 Ollama 補全客戶端
 - `platforms/macos`：原生 Swift `InputMethodKit` 輸入法前端與內嵌 daemon 監控器（`CangJieIM.app`）
+- `platforms/windows`：輕量 C++ Windows TSF COM DLL（x64／x86）、高 DPI 候選視窗與 Inno Setup 打包腳本（`CangJieAI-Setup.exe`）
 - `data/`：倉頡五代碼表（`cangjie5.txt`）與繁中常用詞庫（`phrases_zh_hant.txt`）
 
 ---
